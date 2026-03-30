@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>태블릿 이미지 합성 및 다운로드</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #2c3e50;
+            color: #fff;
+            display: flex;
+            justify-content: center;
+            padding: 40px 20px;
+            margin: 0;
+            min-height: 100vh;
+        }
+        .container {
+            display: flex;
+            gap: 30px;
+            background: #34495e;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        
+        /* 캔버스 래퍼 */
+        .canvas-container {
+            width: 600px;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        /* 캔버스는 실제 해상도를 유지하되, 화면에는 600px에 맞춰 보여줌 */
+        canvas {
+            max-width: 100%;
+            height: auto;
+            display: block;
+        }
+
+        /* 컨트롤 영역 */
+        .controls {
+            width: 300px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        
+        .upload-btn {
+            background-color: #3498db;
+            color: white;
+            padding: 15px;
+            text-align: center;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 16px;
+            transition: 0.2s;
+            border: 2px dashed #aed6f1;
+        }
+        .upload-btn:hover { background-color: #2980b9; }
+        input[type="file"] { display: none; }
+
+        .control-group {
+            background: #2c3e50;
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #465c71;
+        }
+        .control-group label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            color: #bdc3c7;
+            margin-bottom: 8px;
+        }
+        input[type="range"] {
+            width: 100%;
+            cursor: pointer;
+            margin-bottom: 10px;
+        }
+        
+        .download-btn {
+            background-color: #2ecc71;
+            color: white;
+            padding: 15px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.2s;
+            text-align: center;
+            text-decoration: none;
+        }
+        .download-btn:hover { background-color: #27ae60; }
+        .download-btn:disabled { background-color: #7f8c8d; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="canvas-container">
+        <canvas id="renderCanvas"></canvas>
+    </div>
+
+    <div class="controls">
+        <label class="upload-btn">
+            📷 태블릿에 넣을 이미지 업로드
+            <input type="file" id="fileInput" accept="image/*">
+        </label>
+
+        <div class="control-group">
+            <label>확대/축소 (Zoom) <span id="val-zoom">100%</span></label>
+            <input type="range" id="zoom" min="0.1" max="3" step="0.05" value="1">
+
+            <label>기울기 (Rotation) <span id="val-rotate">11°</span></label>
+            <input type="range" id="rotate" min="-45" max="45" step="0.5" value="11">
+            
+            <label>가로 위치 (X Offset) <span id="val-posX">0px</span></label>
+            <input type="range" id="posX" min="-500" max="500" step="5" value="0">
+            
+            <label>세로 위치 (Y Offset) <span id="val-posY">0px</span></label>
+            <input type="range" id="posY" min="-500" max="500" step="5" value="0">
+        </div>
+
+        <button id="downloadBtn" class="download-btn" disabled>💾 JPG로 최종본 저장</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('renderCanvas');
+    const ctx = canvas.getContext('2d');
+    const fileInput = document.getElementById('fileInput');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    // 이미지 객체 생성
+    const baseImage = new Image();
+    const userImage = new Image();
+    
+    // 상태 변수
+    let isBaseLoaded = false;
+    let isUserLoaded = false;
+
+    // 슬라이더 요소
+    const inputs = {
+        zoom: document.getElementById('zoom'),
+        rotate: document.getElementById('rotate'),
+        posX: document.getElementById('posX'),
+        posY: document.getElementById('posY')
+    };
+
+    // 1. 투명 영역이 있는 캐릭터 원본 이미지 로드
+    baseImage.src = 'Buche.png'; // 같은 폴더에 있어야 합니다.
+    baseImage.onload = () => {
+        isBaseLoaded = true;
+        // 캔버스 크기를 원본 이미지의 실제 픽셀 해상도에 맞춤 (고화질 저장용)
+        canvas.width = baseImage.width;
+        canvas.height = baseImage.height;
+        drawCanvas();
+    };
+
+    // 2. 유저 이미지 업로드 처리
+    fileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                userImage.src = event.target.result;
+                userImage.onload = () => {
+                    isUserLoaded = true;
+                    downloadBtn.disabled = false; // 이미지 로드 완료 시 다운로드 버튼 활성화
+                    
+                    // 유저 이미지 초기 크기 설정 (태블릿 영역에 꽉 차게)
+                    const scaleToFit = (baseImage.width * 0.4) / userImage.width; 
+                    inputs.zoom.value = scaleToFit;
+                    
+                    drawCanvas();
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+    });
+
+    // 3. 슬라이더 이벤트 리스너 연결
+    Object.keys(inputs).forEach(key => {
+        inputs[key].addEventListener('input', (e) => {
+            let val = e.target.value;
+            let unit = key === 'zoom' ? '%' : (key === 'rotate' ? '°' : 'px');
+            let displayVal = key === 'zoom' ? Math.round(val * 100) : val;
+            
+            document.getElementById(`val-${key}`).textContent = displayVal + unit;
+            drawCanvas(); // 값이 바뀔 때마다 캔버스 다시 그리기
+        });
+    });
+
+    // 4. 핵심 렌더링 함수 (그리기 순서가 중요합니다!)
+    function drawCanvas() {
+        if (!isBaseLoaded) return;
+
+        // 화면 초기화 및 배경 흰색으로 채우기 (JPG 저장 시 투명 영역이 검게 변하는 것 방지)
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // A. 유저 이미지를 '먼저' 바닥에 그립니다.
+        if (isUserLoaded) {
+            const zoom = parseFloat(inputs.zoom.value);
+            const rotate = parseFloat(inputs.rotate.value) * Math.PI / 180;
+            const offsetX = parseFloat(inputs.posX.value);
+            const offsetY = parseFloat(inputs.posY.value);
+
+            // 태블릿 화면의 중심점 (대략 X 78%, Y 56% 위치)
+            const centerX = baseImage.width * 0.778 + offsetX;
+            const centerY = baseImage.height * 0.565 + offsetY;
+
+            ctx.save();
+            // 기준점을 태블릿 중앙으로 이동
+            ctx.translate(centerX, centerY);
+            // 기울기 회전
+            ctx.rotate(rotate);
+            // 크기 조절
+            ctx.scale(zoom, zoom);
+            
+            // 이미지를 중심 기준으로 그리기
+            ctx.drawImage(userImage, -userImage.width / 2, -userImage.height / 2);
+            ctx.restore();
+        }
+
+        // B. 알파값이 뚫려있는 캐릭터 원본 이미지를 그 '위'에 덮어씌웁니다.
+        // 캐릭터의 뚫린 구멍 사이로만 유저 이미지가 보이게 됩니다.
+        ctx.drawImage(baseImage, 0, 0, canvas.width, canvas.height);
+    }
+
+    // 5. 다운로드 기능
+    downloadBtn.addEventListener('click', () => {
+        if (!isUserLoaded) return;
+        
+        // 캔버스에 그려진 데이터를 JPG 파일 형태로 변환 (품질 0.9)
+        const dataURL = canvas.toDataURL('image/jpeg', 0.9);
+        const link = document.createElement('a');
+        link.href = dataURL;
+        link.download = 'tablet_synthesis.jpg';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    });
+</script>
+
+</body>
+</html>
